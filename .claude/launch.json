@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "svm-demo",
+      "runtimeExecutable": "Rscript",
+      "runtimeArgs": ["-e", "shiny::runApp('app', port = 4422, launch.browser = FALSE)"],
+      "port": 4422
+    }
+  ]
+}

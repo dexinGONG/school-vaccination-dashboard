@@ -1,0 +1,15 @@
+# Local project notes (not part of the public repository)
+00_项目卡.md
+
+# Deployment metadata and credentials stay local
+rsconnect/
+app/rsconnect/
+.Renviron
+.env
+
+# R / OS artifacts
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+.claude/settings.local.json
