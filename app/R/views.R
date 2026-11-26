@@ -1,30 +1,73 @@
-# UI builders. They lay out figures that metrics.R has already computed; no
-# metric arithmetic happens here.
+# UI builders. They lay out figures metrics.R has already computed; no metric
+# arithmetic happens here.
 
-stat_tile <- function(label, value, note = NULL, detail = NULL, class = NULL) {
+PALETTE <- list(
+  primary = "#0E7C86", primary_dark = "#0B4F5C", accent = "#7A5AF8",
+  ink = "#14232E", ink2 = "#5B6B78", line = "#E3E8EC", canvas = "#F4F7F8", grid = "#EDF1F3",
+  muted = "#C5CED6",
+  cohort = c("#0E7C86", "#8B6FD1", "#A6B1BB"),
+  status = c("On track" = "#1A9E77", "At risk" = "#E3A008", "Off track" = "#D1495B",
+    "Met target" = "#1A9E77", "Below target" = "#8A96A3"),
+  band = c(High = "#1A9E77", Medium = "#E3A008", Low = "#D1495B", `No data` = "#A6B1BB"),
+  seq = c("#E3F2F1", "#A8D8D6", "#5FB3B5", "#2A8A93", "#0B5560"),
+  warm = c("#FDF1E7", "#F8CBA3", "#EF9B5E", "#D8653B", "#A43E22"),
+  reasons = c(no_consent = "#8B6FD1", refused = "#D1495B", absent = "#E3A008", deferred = "#5FB3B5")
+)
+
+REASON_LABELS <- c(no_consent = "Consent form not returned", refused = "Parent refused",
+  absent = "Absent on the day", deferred = "Medical deferral")
+
+`%||%` <- function(x, y) if (is.null(x)) y else x
+
+stat_tile <- function(label, value, note = NULL, detail = NULL, class = NULL, extra = NULL) {
   tags$div(class = paste("stat-tile", class),
     tags$div(class = "stat-label", label),
     tags$div(class = "stat-value", value),
+    extra,
     if (!is.null(detail)) tags$div(class = "stat-detail", detail),
-    if (!is.null(note)) tags$div(class = "stat-note", note)
-  )
+    if (!is.null(note)) tags$div(class = "stat-note", note))
 }
 
-chip <- function(text, tone = "neutral") tags$span(class = paste0("chip chip-", tone), text)
+status_chip <- function(status) {
+  if (is.null(status) || is.na(status)) return(tags$span(class = "status-chip", style = "background:#EEF1F4;color:#5B6B78", "N/A"))
+  col <- PALETTE$status[[status]]
+  tags$span(class = "status-chip", style = sprintf("background:%s1A;color:%s;border-color:%s55", col, col, col), status)
+}
+
+band_chip <- function(score) {
+  band <- confidence_band(score)
+  col <- PALETTE$band[[band]]
+  tags$span(class = "status-chip", style = sprintf("background:%s1A;color:%s;border-color:%s55", col, col, col),
+    if (is.na(score)) band else paste0(band, " · ", round(score)))
+}
+
+chip <- function(text) tags$span(class = "chip", text)
 
 empty_state <- function(title = "Nothing to show for this selection",
-                        message = "No district in the current selection has data. Nothing is shown as zero.") {
+                        message = "No district in the current selection has data for this view. Nothing is shown as zero.") {
   tags$div(class = "empty-state", role = "status",
     tags$div(class = "empty-icon", HTML("&#8709;")), tags$h3(title), tags$p(message))
 }
 
-panel <- function(title, ..., subtitle = NULL, class = NULL, footer = NULL) {
-  card(class = paste("panel", class),
-    card_header(tags$div(class = "panel-title", title),
-      if (!is.null(subtitle)) tags$div(class = "panel-subtitle", subtitle)),
-    card_body(...),
-    if (!is.null(footer)) card_footer(footer)
-  )
+panel <- function(title, ..., subtitle = NULL, class = NULL, footer = NULL, tools = NULL) {
+  card(class = paste("panel", class), fill = FALSE,
+    card_header(tags$div(class = "panel-head",
+      tags$div(tags$div(class = "panel-title", title),
+        if (!is.null(subtitle)) tags$div(class = "panel-subtitle", subtitle)),
+      tools)),
+    card_body(..., fillable = FALSE),
+    if (!is.null(footer)) card_footer(footer))
+}
+
+progress_bar <- function(value, target, colour = PALETTE$primary) {
+  v <- if (is.na(value)) 0 else min(1, max(0, value))
+  tags$div(class = "progress-wrap",
+    tags$div(class = "progress-track",
+      tags$div(class = "progress-fill", style = sprintf("width:%.1f%%;background:%s", 100 * v, colour)),
+      tags$div(class = "progress-target", style = sprintf("left:%.1f%%", 100 * target),
+        title = paste0("Target ", round(100 * target), "%"))),
+    tags$div(class = "progress-scale",
+      tags$span(class = "progress-target-label", style = sprintf("left:%.1f%%", 100 * target), paste0("Target ", round(100 * target), "%"))))
 }
 
 bar_track <- function(share, colour) {
@@ -32,15 +75,15 @@ bar_track <- function(share, colour) {
     style = sprintf("width:%.1f%%;background:%s", 100 * min(1, max(0, share)), colour)))
 }
 
-rate_label <- function(value) if (is.na(value)) "N/A" else percent_label(value, 1)
+rate_label <- function(value, digits = 1) if (is.null(value) || is.na(value)) "N/A" else percent_label(value, digits)
 
-page_head <- function(scope, page, chips = NULL) {
+page_head <- function(scope, page, chips = NULL, tools = NULL) {
   tags$div(class = "scope-head",
-    tags$h1(scope, tags$span(class = "scope-sub", paste0(" · ", page))),
-    if (!is.null(chips)) tags$div(class = "chips", chips))
+    tags$div(tags$div(class = "scope-kicker", page),
+      tags$h1(scope, if (!is.null(chips)) tags$span(class = "chips", chips))),
+    tools)
 }
 
-# A dotted underline appears only when some districts are excluded from a rate.
 scope_hint <- function(content, in_scope, total, metric) {
   if (in_scope >= total) return(content)
   tags$span(class = "scope-mark",
@@ -49,159 +92,280 @@ scope_hint <- function(content, in_scope, total, metric) {
     content)
 }
 
-overview_ui <- function(totals, scope, bar_meta) {
-  trend <- panel("Doses reported over time",
-    subtitle = "HPV dose 1, by submission date",
-    tags$div(class = "chart-controls",
-      radioButtons("grain", NULL, choices = c("Daily" = "day", "Weekly" = "week", "Monthly" = "month"),
-        selected = "week", inline = TRUE)),
-    echarts4r::echarts4rOutput("trend_chart", height = "300px"),
-    footer = "Bars show when doses were reported, not when they were given. The source has no vaccination-date field."
-  )
-  charts <- if (isTRUE(bar_meta$show)) {
-    layout_columns(col_widths = breakpoints(sm = 12, lg = c(7, 5)), trend,
-      panel(bar_meta$title, subtitle = "Counts in the selected area",
-        echarts4r::echarts4rOutput("bar_chart", height = paste0(bar_meta$height, "px")),
-        footer = "Counts reflect population size and reporting activity, not performance. Hover for coverage."))
-  } else trend
+cohort_label <- function(cohort, current) {
+  if (cohort == current) paste0(cohort, " cohort · current round") else paste0(cohort, " cohort")
+}
 
+# ---- Executive summary --------------------------------------------------------
+summary_ui <- function(t, prev, points, scope, cohort, meta, signals) {
+  open <- isTRUE(t$round_open)
+  delta <- t$coverage - t$coverage_week_ago
+  completion <- if (!is.na(t$completion)) list(value = t$completion, full = t$full_coverage, cohort = cohort)
+    else if (!is.null(prev) && !is.na(prev$completion)) list(value = prev$completion, full = prev$full_coverage, cohort = cohort - 1)
+    else NULL
   tagList(
-    page_head(scope, "Campaign overview", chip("HPV dose 1")),
-    tags$div(class = "stat-grid",
-      stat_tile("HPV coverage", rate_label(totals$coverage),
-        detail = scope_hint(if (totals$coverage_districts > 0)
-          tagList(number_label(totals$coverage_numerator), " vaccinated / ",
-            number_label(totals$coverage_denominator_display), " eligible")
-          else "No eligible population recorded",
-          totals$coverage_districts, totals$district_total, "Coverage"),
-        class = "primary"),
-      stat_tile("Eligible population",
-        if (is.na(totals$coverage_denominator_display)) "N/A" else number_label(totals$coverage_denominator_display),
-        note = "Girls in the target school cohort"),
-      stat_tile("Vaccinated (dose 1)", number_label(totals$vaccinated),
-        detail = scope_hint(tagList("Not yet vaccinated: ", tags$strong(
-          if (is.na(totals$unvaccinated)) "N/A" else number_label(totals$unvaccinated))),
-          totals$coverage_districts, totals$district_total, "Not yet vaccinated")),
-      if (totals$district_total == 1)
-        stat_tile("Reporting status",
-          if (totals$district_reporting > 0) "Reporting" else "No report yet",
-          note = if (totals$district_reporting > 0) "This district has submitted at least one report."
-            else "No report has been submitted for this district.")
-      else
-        stat_tile("Districts reporting",
-          paste0(number_label(totals$district_reporting), " / ", number_label(totals$district_total)),
-          detail = rate_label(totals$district_reporting / totals$district_total)),
-      stat_tile("Schools reached", number_label(totals$schools_conducted),
-        detail = tagList("Target schools: ", tags$strong(
-          if (is.na(totals$compliance_denominator_display)) "N/A" else number_label(totals$compliance_denominator_display)),
-          tags$br(), "School coverage: ",
-          scope_hint(tags$strong(rate_label(totals$compliance)),
-            totals$compliance_districts, totals$district_total, "School coverage"))),
-      stat_tile("Reports submitted", number_label(totals$reports_submitted),
-        note = "A school may report more than once.")
+    page_head(scope, paste0("Executive summary · ", cohort_label(cohort, meta$current_cohort)),
+      tools = tags$button(class = "btn btn-export", type = "button", onclick = "window.print()",
+        HTML("&#8681;"), " Export PDF summary")),
+    tags$div(class = "print-only print-meta",
+      paste0("School Vaccination Monitor · ", scope, " · ", cohort_label(cohort, meta$current_cohort),
+        " · data to ", format(meta$as_of, "%d %b %Y"), " · synthetic demo data")),
+    tags$div(class = "hero-grid",
+      stat_tile("Dose 1 coverage", rate_label(t$coverage),
+        class = "hero primary",
+        extra = progress_bar(t$coverage, t$target),
+        detail = tagList(
+          scope_hint(paste0(number_label(t$coverage_numerator), " of ", number_label(t$coverage_denominator), " eligible girls"),
+            t$coverage_districts, t$district_total, "Coverage"),
+          if (open && !is.na(delta)) tags$span(class = if (delta >= 0) "delta up" else "delta down",
+            paste0(if (delta >= 0) "▲ " else "▼ ", formatC(abs(100 * delta), format = "f", digits = 1), " pts this week")))),
+      stat_tile(if (open) paste0("Still to vaccinate for ", round(100 * t$target), "%") else paste0("Gap to ", round(100 * t$target), "% at round close"),
+        if (is.na(t$target_gap)) "N/A" else number_label(t$target_gap),
+        detail = if (open && !is.na(t$required_week)) paste0("≈ ", number_label(round(t$required_week, -1)),
+          " girls a week for the ", ceiling(t$days_left / 7), " weeks left") else "Round closed",
+        note = "Girls, within districts that have a recorded target"),
+      stat_tile(if (open) "Projected at round close" else "Final dose 1 coverage",
+        rate_label(t$projected, 0),
+        extra = tags$div(class = "tile-chip", status_chip(t$status)),
+        detail = if (open) paste0("Current pace ≈ ", number_label(round(t$pace_week, -1)), " girls/week · closes ",
+          format(t$round_end, "%d %b")) else paste0("Round closed ", format(t$round_end, "%d %b %Y"))),
+      stat_tile("Dose 2 completion", if (is.null(completion)) "N/A" else rate_label(completion$value),
+        detail = if (is.null(completion)) "Dose 2 round not started" else
+          paste0(completion$cohort, " cohort · full course coverage ", rate_label(completion$full)),
+        note = "Share of girls with dose 1 who completed dose 2")
     ),
-    tags$div(class = "caption",
-      "All six figures are cumulative for the whole campaign in the selected area. ",
-      "The Daily / Weekly / Monthly switch changes the time chart only."),
-    charts
+    layout_columns(col_widths = breakpoints(sm = 12, lg = c(5, 7)),
+      panel("Key messages", subtitle = "Generated from the figures on this page",
+        tags$ul(class = "messages", lapply(names(points), function(k) {
+          tags$li(class = paste0("msg msg-", k), tags$span(class = "msg-icon"), points[[k]])
+        }))),
+      panel("Coverage against target and earlier rounds",
+        subtitle = "Cumulative dose 1 coverage by week of the round",
+        echarts4r::echarts4rOutput("curve_chart", height = "320px"),
+        footer = "Dashed line: projection at the recent pace. Earlier cohorts are shown at the same week of their round.")),
+    tags$div(class = "signal-grid", signals),
+    panel("Where action is needed", class = "status-panel", subtitle = "Sorted by status, then coverage. Click an area to focus the dashboard on it.",
+      reactable::reactableOutput("status_table"),
+      footer = paste0("* Dose 2 completion of the previous cohort (", cohort - 1, "), whose dose 2 round has finished. ",
+        "Projected: coverage at round close at the recent pace."))
   )
 }
 
-geography_ui <- function(scope, level) {
-  hint <- switch(level,
-    region = "Click a region to see its provinces.",
-    province = "Click a province to see its districts.",
-    "Districts. Click one to narrow every figure on the dashboard to it.")
+signal_card <- function(title, value, detail, tone = "neutral") {
+  tags$div(class = paste("signal", paste0("signal-", tone)),
+    tags$div(class = "signal-title", title),
+    tags$div(class = "signal-value", value),
+    tags$div(class = "signal-detail", detail))
+}
+
+# ---- Progress -----------------------------------------------------------------
+progress_ui <- function(t, scope, cohort, meta, bar_meta, dose2_started) {
   tagList(
-    page_head(scope, "Geography"),
+    page_head(scope, paste0("Progress · ", cohort_label(cohort, meta$current_cohort))),
+    tags$div(class = "stat-grid",
+      stat_tile("Eligible population", if (t$coverage_denominator > 0) number_label(t$coverage_denominator) else "N/A",
+        note = "Girls in the target school cohort"),
+      stat_tile("Vaccinated, dose 1", number_label(t$vaccinated),
+        detail = scope_hint(tagList("Not yet vaccinated: ", tags$strong(if (is.na(t$unvaccinated)) "N/A" else number_label(t$unvaccinated))),
+          t$coverage_districts, t$district_total, "Not yet vaccinated")),
+      stat_tile("Vaccinated, dose 2", if (dose2_started) number_label(t$vaccinated_d2) else "Not started",
+        detail = if (dose2_started) paste0("Completion ", rate_label(t$completion)) else "Dose 2 round runs February to May"),
+      stat_tile("Schools reached", number_label(t$schools_reached),
+        detail = tagList("of ", number_label(t$compliance_denominator), " target schools · ",
+          scope_hint(tags$strong(rate_label(t$compliance)), t$compliance_districts, t$district_total, "School coverage"))),
+      stat_tile("Districts reporting", paste0(number_label(t$district_reporting), " / ", number_label(t$district_total))),
+      stat_tile("Reports received", number_label(t$reports), note = "A school may report a session in parts.")
+    ),
+    layout_columns(col_widths = breakpoints(sm = 12, lg = c(7, 5)),
+      panel("Doses over time", subtitle = "By session date",
+        tags$div(class = "chart-controls",
+          radioButtons("trend_dose", NULL, choices = c("Dose 1" = 1, "Dose 2" = 2), selected = 1, inline = TRUE),
+          radioButtons("grain", NULL, choices = c("Daily" = "day", "Weekly" = "week", "Monthly" = "month"),
+            selected = "week", inline = TRUE)),
+        echarts4r::echarts4rOutput("trend_chart", height = "300px"),
+        footer = "The latest week is still filling in: reports arrive a few days after each session."),
+      if (isTRUE(bar_meta$show)) panel(bar_meta$title, subtitle = "Dose 1, counts in the selected area",
+        echarts4r::echarts4rOutput("bar_chart", height = paste0(bar_meta$height, "px")),
+        footer = "Counts reflect population size as well as performance. Hover for coverage.")
+      else panel("Doses by area", empty_state("Single district selected", "Choose a wider area to compare."))),
+    layout_columns(col_widths = breakpoints(sm = 12, lg = c(5, 7)),
+      panel("From eligible to vaccinated", subtitle = "Dose 1, districts with a recorded eligible population",
+        uiOutput("funnel")),
+      panel("Why girls were not vaccinated", subtitle = "Share of girls on the roll at schools that held a session",
+        echarts4r::echarts4rOutput("reasons_chart", height = "330px")))
+  )
+}
+
+funnel_ui <- function(f) {
+  if (is.null(f)) return(empty_state())
+  top <- f$value[1]
+  tags$div(class = "funnel", lapply(seq_len(nrow(f)), function(i) {
+    share <- if (top > 0) f$value[i] / top else 0
+    tags$div(class = "funnel-step",
+      tags$div(class = "funnel-label", tags$span(f$step[i]), tags$strong(number_label(f$value[i]))),
+      tags$div(class = "funnel-bar-wrap", tags$div(class = "funnel-bar",
+        style = sprintf("width:%.1f%%;background:%s", max(2, 100 * share), f$colour[i]),
+        tags$span(percent_label(share, 0)))),
+      if (!is.na(f$drop[i]) && f$drop[i] > 0) tags$div(class = "funnel-drop",
+        paste0("−", number_label(f$drop[i]), " ", f$drop_label[i])))
+  }))
+}
+
+# ---- Map & equity ---------------------------------------------------------------
+MAP_METRICS <- c("Dose 1 coverage" = "coverage", "Parental refusal" = "refusal_rate",
+  "Dose 2 completion" = "completion", "Data confidence" = "confidence", "Weeks of vaccine stock" = "weeks_of_stock")
+
+map_ui <- function(scope, cohort, meta) {
+  tagList(
+    page_head(scope, paste0("Map and equity · ", cohort_label(cohort, meta$current_cohort))),
+    layout_columns(col_widths = breakpoints(sm = 12, lg = c(7, 5)),
+      panel("District map", subtitle = "Each hexagon is a district. Click one to focus the dashboard on it.",
+        tools = selectInput("map_metric", NULL, choices = MAP_METRICS, width = "220px"),
+        echarts4r::echarts4rOutput("hex_map", height = "520px"),
+        footer = "Hexagons are equal-area tiles, not real boundaries. Grey: outside the selection or no data."),
+      tagList(
+        panel("Coverage by setting", subtitle = "Dose 1 coverage and refusal by district type",
+          echarts4r::echarts4rOutput("equity_chart", height = "230px")),
+        panel("Public and private schools", subtitle = "Dose 1 coverage against school enrolment",
+          echarts4r::echarts4rOutput("school_type_chart", height = "180px")))),
+    panel("Week-by-week progress", subtitle = "Cumulative dose 1 coverage at the end of each week of the round",
+      echarts4r::echarts4rOutput("heatmap", height = "360px"),
+      footer = "Rows that stay pale for several weeks show areas where sessions have stalled.")
+  )
+}
+
+# ---- Safety & supply ---------------------------------------------------------------
+safety_ui <- function(t, stock, scope, cohort, meta) {
+  tagList(
+    page_head(scope, paste0("Safety and supply · ", cohort_label(cohort, meta$current_cohort))),
+    tags$div(class = "stat-grid",
+      stat_tile("Adverse events reported", number_label(t$aefi_serious + t$aefi_nonserious),
+        detail = paste0(if (is.na(t$aefi_rate)) "N/A" else formatC(t$aefi_rate, format = "f", digits = 0), " per 100,000 doses"),
+        note = "Adverse events following immunization (AEFI), both doses"),
+      stat_tile("Serious AEFI", number_label(t$aefi_serious), class = if (t$aefi_serious > 0) "warn" else NULL,
+        note = "Each serious event is investigated individually."),
+      stat_tile("Districts under two weeks of stock", if (is.null(stock)) "N/A" else number_label(stock$at_risk),
+        class = if (!is.null(stock) && stock$at_risk > 0) "warn" else NULL,
+        note = "At the pace of the last four weeks of sessions"),
+      stat_tile("Vaccine wastage", if (is.null(stock)) "N/A" else rate_label(stock$wastage),
+        note = "Doses wasted / (administered + wasted), 2026 to date")),
+    layout_columns(col_widths = breakpoints(sm = 12, lg = c(5, 7)),
+      panel("Adverse events by type", subtitle = "Selected cohort, both doses",
+        echarts4r::echarts4rOutput("aefi_chart", height = "280px")),
+      panel("Vaccine stock flow", subtitle = "Doses received, administered and in stock at month end, all districts in scope",
+        echarts4r::echarts4rOutput("stock_chart", height = "280px"))),
+    panel("Districts with the least stock", subtitle = "Lowest weeks of stock first",
+      reactable::reactableOutput("stock_table"))
+  )
+}
+
+# ---- Areas ---------------------------------------------------------------------------
+areas_ui <- function(scope, level, cohort, meta) {
+  hint <- switch(level, region = "Click a region to see its provinces.",
+    province = "Click a province to see its districts.", "Districts. Click one to focus the dashboard on it.")
+  tagList(
+    page_head(scope, paste0("Areas · ", cohort_label(cohort, meta$current_cohort)),
+      tools = downloadButton("download_areas", "Download CSV", class = "btn-export")),
     panel("Progress by area", subtitle = hint, reactable::reactableOutput("geo_table"))
   )
 }
 
-FLAG_TEXT <- list(
-  missing_population_denominator = c("No eligible population recorded",
-    "Shown as N/A and excluded from coverage. The doses still count in the totals."),
-  missing_school_denominator = c("No target school count recorded",
-    "Shown as N/A and excluded from school coverage. Never read as zero."),
-  conducted_gt_target_schools = c("More schools reached than targeted",
-    "Kept as reported and flagged; the rate is not capped at 100%."),
-  vaccinated_gt_eligible_population = c("More girls vaccinated than the eligible population",
-    "Kept as reported and flagged; usually a stale or under-counted target."),
-  negative_count_report = c("Negative count in a report",
-    "Read as a correction and summed as recorded. Follow up with the district."),
-  exact_duplicate_report = c("Possible duplicate submission",
-    "Same school, same day, same count. Counted as submitted; no deduplication rule is assumed."),
-  school_name_whitespace_duplicate = c("School name differs only by spacing",
-    "Counted as two schools under exact matching. Normalising whitespace would merge them.")
+# ---- Data quality ----------------------------------------------------------------------
+quality_ui <- function(checks, t, scope, cohort, meta) {
+  failed <- sum(checks$districts > 0)
+  groups <- unique(checks$group)
+  tagList(
+    page_head(scope, paste0("Data quality · ", cohort_label(cohort, meta$current_cohort))),
+    tags$div(class = "stat-grid",
+      stat_tile("Data confidence", if (is.na(t$confidence)) "N/A" else round(t$confidence),
+        extra = tags$div(class = "tile-chip", band_chip(t$confidence)),
+        note = "Timeliness 40%, validity 40%, completeness 20%. See Methods."),
+      stat_tile("Reports on time", rate_label(t$timeliness),
+        note = paste0("Submitted within ", meta$timely_days, " days of the session")),
+      stat_tile("Checks passed", paste0(nrow(checks) - failed, " / ", nrow(checks)),
+        note = "A check passes when no district in scope fails it."),
+      stat_tile("Districts with a flag", paste0(number_label(t$flagged_districts), " / ", number_label(t$district_total)))),
+    panel("Validation checks",
+      subtitle = "Every check runs on every district. Problems are kept as recorded and flagged, never silently corrected.",
+      tags$div(class = "check-list", lapply(groups, function(g) {
+        part <- checks[checks$group == g, , drop = FALSE]
+        tagList(tags$div(class = "check-group", g), lapply(seq_len(nrow(part)), function(i) {
+          ok <- part$districts[i] == 0
+          names <- part$names[[i]]
+          tags$details(class = paste("check-row", if (ok) "is-ok" else "is-flag"),
+            tags$summary(
+              tags$span(class = "check-icon", if (ok) HTML("&#10003;") else "!"),
+              tags$span(class = "check-name", part$label[i]),
+              tags$span(class = "check-count", if (ok) "Passed" else paste0(number_label(part$districts[i]),
+                if (part$districts[i] == 1) " district" else " districts"))),
+            tags$div(class = "check-body",
+              tags$div(class = "check-treatment", part$treatment[i]),
+              if (!ok) tags$div(class = "check-names", tags$strong("Districts: "),
+                paste(utils::head(names, 25), collapse = ", "),
+                if (length(names) > 25) paste0(" and ", length(names) - 25, " more"))))
+        }))
+      }))),
+    panel("Data confidence by area", subtitle = "Weighted by the number of reports in each district",
+      reactable::reactableOutput("confidence_table"))
+  )
+}
+
+# ---- Methods ---------------------------------------------------------------------------
+METRICS_DICTIONARY <- data.frame(
+  metric = c("Dose 1 coverage", "Still to vaccinate", "Projected at round close", "Status",
+    "Dose 2 completion", "Full-course coverage", "School coverage", "Parental refusal",
+    "Funnel", "AEFI rate", "Weeks of stock", "Vaccine wastage", "Reports on time", "Data confidence"),
+  definition = c(
+    "Girls vaccinated with dose 1 / eligible girls",
+    "Target × eligible − vaccinated (never below 0)",
+    "(Vaccinated + recent daily pace × days left) / eligible",
+    "On track: projection ≥ target. At risk: within 15 points. Off track: further below. Closed rounds: Met or Below target",
+    "Girls with dose 2 / girls with dose 1",
+    "Girls with dose 2 / eligible girls",
+    "Schools that held a dose 1 session / target schools",
+    "Girls whose parent refused / girls on the roll at schools that held a session",
+    "Eligible → on the roll at schools reached → consent returned → consented → present → vaccinated",
+    "(Serious + non-serious AEFI) / doses administered × 100,000",
+    "Closing stock of the latest month / average weekly doses of the last four weeks",
+    "Doses wasted / (administered + wasted)",
+    paste0("Reports submitted within 3 days of the session / reports with a valid date"),
+    "100 × (0.4 × timeliness + 0.4 × validity + 0.2 × completeness), weighted by reports"),
+  scope = c(
+    "Districts with a recorded eligible population (numerator and denominator)",
+    "Same as coverage", "Same as coverage; pace from the 4 weeks before the latest week",
+    "Same as projection", "All districts in scope", "Districts with a recorded eligible population",
+    "Districts with a recorded target school count", "All districts in scope",
+    "Districts with a recorded eligible population", "All districts in scope",
+    "Districts with stock records", "Districts with stock records", "All reports in scope",
+    "Districts that reported; validity drops 25 points per flag, completeness counts recorded targets. High \u2265 85, Medium 70\u201384, Low < 70"),
+  stringsAsFactors = FALSE
 )
 
-quality_ui <- function(meta, flags, totals, scope) {
-  rows <- if (nrow(flags) == 0) NULL else flags[order(-flags$districts), , drop = FALSE]
+methods_ui <- function(meta) {
   tagList(
-    page_head(scope, "Data quality"),
-    panel("What this page flags",
-      subtitle = "Anomalies are surfaced as recorded evidence, never silently corrected.",
-      if (is.null(rows)) empty_state("Nothing flagged here", "No district in the current selection carries a flag.") else
-        tags$div(class = "flag-list", lapply(seq_len(nrow(rows)), function(i) {
-          txt <- FLAG_TEXT[[rows$flag[i]]] %||% c(rows$flag[i], "")
-          tags$div(class = "flag-row",
-            tags$div(class = "flag-head",
-              tags$span(class = "flag-name", txt[1]),
-              tags$span(class = "flag-count", number_label(rows$districts[i]),
-                if (rows$districts[i] == 1) " district" else " districts")),
-            tags$div(class = "flag-note", txt[2]))
-        }))),
-    panel("How the numbers are produced",
-      tags$dl(class = "def-list",
-        tags$dt("Reporting period"),
-        tags$dd(paste0("Submissions from ", meta$period_start, " to ", meta$period_end,
-          ". Dates are submission dates, so a dose appears on the day it was reported.")),
-        tags$dt("Pipeline"),
-        tags$dd("Report rows are aggregated offline into a district-level snapshot. The app reads only that snapshot: no report rows, school names or IDs reach the browser. The build stops if the snapshot does not add back up to the source rows."),
-        tags$dt("Unique school"),
-        tags$dd("District plus school name, compared exactly."),
-        tags$dt("Repeat reports"),
-        tags$dd("A school may submit more than once. Each report adds a new count; no replacement rule is applied."),
-        tags$dt("Rates and missing targets"),
-        tags$dd(paste0("A rate's numerator and denominator always come from the same set of districts. ",
-          "In the current selection, coverage uses ", number_label(totals$coverage_districts), " of ",
-          number_label(totals$district_total), " districts and school coverage uses ",
-          number_label(totals$compliance_districts), ". ",
-          number_label(totals$vaccinated_outside_rate),
-          " doses from districts without an eligible population count in the totals but enter no rate.")),
-        tags$dt("Data"),
-        tags$dd(meta$data_notice)))
+    page_head("Methods and metric definitions", meta$country),
+    layout_columns(col_widths = breakpoints(sm = 12, lg = c(8, 4)),
+      panel("Metric dictionary", subtitle = "How every figure on the dashboard is calculated",
+        reactable::reactableOutput("dictionary")),
+      tagList(
+        panel("Rules that apply everywhere",
+          tags$dl(class = "def-list",
+            tags$dt("Same-scope rates"),
+            tags$dd("Counts include every district. A rate pools its numerator and denominator over only the districts that have that denominator."),
+            tags$dt("Missing is not zero"),
+            tags$dd("A missing target shows as N/A and is excluded from rates, never read as 0."),
+            tags$dt("No averaged percentages"),
+            tags$dd("Regional and provincial rates are recomputed from summed counts."),
+            tags$dt("Evidence over cleaning"),
+            tags$dd("Negative corrections, duplicates and rates above 100% are kept and flagged."),
+            tags$dt("Session dates"),
+            tags$dd("Trends use the session (vaccination) date; timeliness compares it with the submission date."))),
+        panel("About this demo",
+          tags$p(tags$strong("All data are synthetic. "), meta$data_notice),
+          tags$p(meta$schedule),
+          tags$p("Built in R Shiny with bslib, echarts4r and reactable. The app reads an aggregate snapshot; ",
+            "report rows never reach the browser."),
+          footer = tags$a(href = "https://github.com/dexinGONG/school-vaccination-dashboard", target = "_blank",
+            "Source code and pipeline on GitHub"))))
   )
 }
-
-about_ui <- function(meta) {
-  tagList(
-    page_head("About this demo", meta$country),
-    layout_columns(col_widths = breakpoints(sm = 12, lg = c(7, 5)),
-      panel("What it is",
-        tags$p("A monitoring dashboard for a school-based HPV vaccination campaign, built in R Shiny. ",
-          "It answers three questions for programme managers: how far has the campaign got, where, and how far can the numbers be trusted."),
-        tags$p(tags$strong("All data are synthetic. "), meta$data_notice),
-        tags$dl(class = "def-list",
-          tags$dt("Same-scope rates"),
-          tags$dd("Counts include every district; each rate pools its numerator and denominator over only the districts that have that denominator. Rates are never averaged."),
-          tags$dt("Missing is not zero"),
-          tags$dd("A missing target is shown as N/A and excluded from rates, never imputed as 0."),
-          tags$dt("Evidence over cleaning"),
-          tags$dd("Negative corrections, duplicates and impossible rates are kept as recorded and flagged on Data quality."),
-          tags$dt("Aggregate-only runtime"),
-          tags$dd("The app ships an aggregate snapshot, not report rows, and the build reconciles it to the source.")
-        )),
-      panel("How it is built",
-        tags$ul(class = "plain-list",
-          tags$li(tags$code("data-raw/generate_synthetic.R"), " — seeded synthetic country, targets and reports with injected anomalies"),
-          tags$li(tags$code("data-raw/build_snapshot.R"), " — aggregation, data-quality flags and reconciliation guard"),
-          tags$li(tags$code("app/R/metrics.R"), " — metric layer (scopes, rates, trends, breakdowns)"),
-          tags$li(tags$code("tests/testthat"), " — unit tests for metric rules and build reconciliation"),
-          tags$li("Shiny + bslib, echarts4r, reactable")),
-        footer = tags$a(href = "https://github.com/dexinGONG/school-vaccination-dashboard", target = "_blank",
-          "Source code on GitHub")))
-  )
-}
-
-`%||%` <- function(x, y) if (is.null(x)) y else x

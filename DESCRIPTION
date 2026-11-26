@@ -1,0 +1,21 @@
+Package: schoolvaccinationmonitor
+Title: School Vaccination Monitor (Synthetic Demo Dashboard)
+Version: 2.0.0
+Authors@R: person("Dexin", "Gong", role = c("aut", "cre"))
+Description: R Shiny dashboard for monitoring a school-based HPV vaccination
+    programme, with a seeded synthetic data generator and an aggregate-only
+    snapshot pipeline. This file declares dependencies; the project is not an
+    installable package.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Imports:
+    bslib,
+    echarts4r,
+    htmlwidgets,
+    jsonlite,
+    reactable,
+    shiny
+Suggests:
+    chromote,
+    testthat (>= 3.0.0),
+    webshot2
